@@ -173,6 +173,7 @@ body.loading .btn,body.loading .primary{pointer-events:none;opacity:.55}
     <div class="grid4" id="tGrid"></div>
     <div class="sliderRow"><span>自定义</span><input type="range" id="tSlider" min="5" max="100" step="5" value="50"><b id="tSliderVal"></b></div>
     <div class="sliderRow"><span>选股数</span><input type="number" id="tLots" min="1" step="1" inputmode="numeric" placeholder="手数" aria-label="手数"><b id="tLotsVal">手（1手=100股）</b></div>
+    <div class="sliderRow"><span>选金额</span><input type="number" id="tAmt" min="0" step="100" inputmode="numeric" placeholder="金额（元）" aria-label="金额（元）"><b id="tAmtVal">元</b></div>
     <button class="primary" id="tConfirm">确认</button>
     <button class="cancel" id="tCancel">取消</button>
   </div>
@@ -948,12 +949,16 @@ function updateSliderVal(){
     $('#tSliderVal').textContent = `${Math.round(tradeFrac*100)}% · 约${lots*100}股`;
     $('#tLots').value = lots || '';
     $('#tLotsVal').textContent = `手 ≈ ${money(p*lots*100)}`;
+    $('#tAmt').value = lots ? Math.round(p*lots*100) : '';
+    $('#tAmtVal').textContent = `元 · 约${lots}手`;
   } else {
     const can = sellable();
     const q = tradeFrac >= 1 ? can : Math.floor(can*tradeFrac/100)*100;
     $('#tSliderVal').textContent = `${Math.round(tradeFrac*100)}% · ${q}股`;
     $('#tLots').value = Math.floor(q/100) || '';
     $('#tLotsVal').textContent = `手 ≈ ${money(p*q)}`;
+    $('#tAmt').value = q ? Math.round(p*q) : '';
+    $('#tAmtVal').textContent = `元 · ${q}股`;
   }
 }
 $('#tLots').addEventListener('input', e => {
@@ -965,12 +970,42 @@ $('#tLots').addEventListener('input', e => {
     tradeFrac = S.cash > 0 ? Math.min(1, use*100*p*(1+COMM)/S.cash) : 0;
     $('#tSliderVal').textContent = `${Math.round(tradeFrac*100)}% · 约${use*100}股`;
     $('#tLotsVal').textContent = `手 ≈ ${money(p*use*100)}` + (lots > maxLots ? `（最多${maxLots}手）` : '');
+    $('#tAmt').value = use ? Math.round(p*use*100) : '';
+    $('#tAmtVal').textContent = `元 · 约${use}手`;
   } else {
     const can = sellable();
     const q = Math.min(lots*100, can);
     tradeFrac = can > 0 ? q/can : 0;
     $('#tSliderVal').textContent = `${Math.round(tradeFrac*100)}% · ${q}股`;
     $('#tLotsVal').textContent = `手 ≈ ${money(p*q)}` + (lots*100 > can ? `（最多${Math.floor(can/100)}手）` : '');
+    $('#tAmt').value = q ? Math.round(p*q) : '';
+    $('#tAmtVal').textContent = `元 · ${q}股`;
+  }
+  $('#tSlider').value = Math.round(tradeFrac*100);
+  document.querySelectorAll('#tGrid button').forEach(b => b.classList.remove('sel'));
+});
+$('#tAmt').addEventListener('input', e => {
+  const amt = Math.max(0, +e.target.value || 0);
+  const p = price();
+  if(tradeType === 'B'){
+    const maxAmt = S.cash;
+    const use = Math.min(amt, maxAmt);
+    const lots = Math.floor(use/(p*100*(1+COMM)));
+    tradeFrac = maxAmt > 0 ? Math.min(1, use/maxAmt) : 0;
+    $('#tSliderVal').textContent = `${Math.round(tradeFrac*100)}% · 约${lots*100}股`;
+    $('#tLots').value = lots || '';
+    $('#tLotsVal').textContent = `手 ≈ ${money(p*lots*100)}`;
+    $('#tAmtVal').textContent = amt > maxAmt ? `元（最多${money(maxAmt)}元）` : (lots ? `元 · 约${lots}手` : '元（不足一手）');
+  } else {
+    const can = sellable();
+    const maxAmt = can*p;
+    const use = Math.min(amt, maxAmt);
+    const q = use >= maxAmt ? can : Math.floor(use/p/100)*100;
+    tradeFrac = can > 0 ? q/can : 0;
+    $('#tSliderVal').textContent = `${Math.round(tradeFrac*100)}% · ${q}股`;
+    $('#tLots').value = Math.floor(q/100) || '';
+    $('#tLotsVal').textContent = `手 ≈ ${money(p*q)}`;
+    $('#tAmtVal').textContent = amt > maxAmt ? `元（最多${money(maxAmt)}元）` : (q ? `元 · ${q}股` : '元（不足一手）');
   }
   $('#tSlider').value = Math.round(tradeFrac*100);
   document.querySelectorAll('#tGrid button').forEach(b => b.classList.remove('sel'));
