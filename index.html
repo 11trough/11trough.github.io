@@ -210,6 +210,7 @@ body.loading .btn,body.loading .primary{pointer-events:none;opacity:.55}
       · A 股规则：<b>T+1</b>（当天买的明天才能卖）；涨停封板买不进、跌停封板卖不出。<br>
       · <b>明日预测</b>：推进前先猜涨跌，猜对得分，练盘感；不猜不扣分。<br>
       · <b>播放</b>：自动逐日推进（持仓时也会触发止损/止盈），再点一次暂停。<br>
+      · <b>拖动止盈/止损线</b>：持仓且已设止损/止盈时，直接在K线图上按住那条线上下拖就能移动它（止损须在现价下方、止盈须在现价上方），松手生效，后续按新线自动卖出。<br>
       · 图表：单指拖动看历史，长按出十字光标，双指或 ＋／－ 缩放；副图可切换 MACD / KDJ / RSI，BOLL 叠加主图。<br>
       · 键盘（电脑）：←/→ 推进一天，B 买入，S 卖出，空格播放/暂停。<br>
       · 真实A股：内置 300 只主流A股 2016 年至今的前复权日线。数据仅供学习娱乐，不构成投资建议。
@@ -263,6 +264,7 @@ const cls = x => x > 0 ? 'up' : x < 0 ? 'down' : '';
 const money = x => Math.round(x).toLocaleString('zh-CN');
 function vol(v){ if(v >= 1e8) return (v/1e8).toFixed(2)+'亿'; if(v >= 1e4) return (v/1e4).toFixed(1)+'万'; return String(Math.round(v)); }
 const fx = v => v == null ? '-' : v.toFixed(2);
+const fmtGuard = v => String(parseFloat(Number(v).toFixed(1))); // 止损/止盈百分比显示（拖动后可带小数/为负=锁盈）
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
 let cfg = Object.assign({len:120, src:'real', exec:'open', ind:'macd', stop:0, take:0, pick:'', capital:INIT}, LS.get('kxt_cfg3', {}));
@@ -536,7 +538,7 @@ function checkGuard(){
       const p = Math.min(b.o, sp);
       if(limitState(S.cur).down && b.c === b.l) { toast('触发止损但跌停封板，卖不出'); return; }
       const r = doSellQty(canSell, p, S.cur, '止损');
-      if(r) toast(`⚠️ 触发止损 ${S.stop}%：卖出 ${r.qty} 股 @ ${p.toFixed(2)}，亏损 ${money(Math.abs(r.pnl))} 元`);
+      if(r) toast(`⚠️ 触发止损 ${fmtGuard(S.stop)}%：卖出 ${r.qty} 股 @ ${p.toFixed(2)}，亏损 ${money(Math.abs(r.pnl))} 元`);
       return;
     }
   }
@@ -545,7 +547,7 @@ function checkGuard(){
     if(b.h >= tp){
       const p = Math.max(b.o, tp);
       const r = doSellQty(canSell, p, S.cur, '止盈');
-      if(r) toast(`🎯 触发止盈 ${S.take}%：卖出 ${r.qty} 股 @ ${p.toFixed(2)}，盈利 ${money(r.pnl)} 元`);
+      if(r) toast(`🎯 触发止盈 ${fmtGuard(S.take)}%：卖出 ${r.qty} 股 @ ${p.toFixed(2)}，盈利 ${money(r.pnl)} 元`);
     }
   }
 }
@@ -625,7 +627,8 @@ function render(){
   const pe = $('#pPnl'); pe.textContent = fp == null ? '-' : pct(fp); pe.className = fp == null ? '' : cls(fp);
   $('#pCash').textContent = money(S.cash);
   const guardHtml = (S.stop || S.take)
-    ? `止损 <b>${S.stop ? S.stop + '%' : '关'}</b> 止盈 <b>${S.take ? S.take + '%' : '关'}</b>` : '';
+    ? `止损 <b>${S.stop ? fmtGuard(S.stop) + '%' : '关'}</b> 止盈 <b>${S.take ? fmtGuard(S.take) + '%' : '关'}</b>` +
+      (S.shares && !S.done ? ' <span style="opacity:.65">图上拖线可调整</span>' : '') : '';
   if(render._g !== guardHtml){ render._g = guardHtml; $('#pGuard').innerHTML = guardHtml; }
   $('#toolbar').style.display = S.done ? 'none' : '';
   $('#predBar').style.display = S.done ? 'none' : '';
@@ -674,6 +677,7 @@ function drawNow(){
   const p1 = showSub ? H*0.6 : H*0.78;
   const p2 = H*0.78;
   const mT = HD, mH = p1 - HD - 6, vT = p1 + HD, vH = (showSub ? p2 : H) - p1 - HD - 2, dT = p2 + HD, dH = H - p2 - HD - 4;
+  const _frozen = (guardDrag && G && G.ph) ? {ph:G.ph, pl:G.pl} : null;
   G = {beg, endI, bw, CW, mT, mH};
   const showBack = S.off > 0; if(drawNow._b !== showBack){ drawNow._b = showBack; $('#backBtn').style.display = showBack ? 'block' : 'none'; }
 
@@ -685,9 +689,13 @@ function drawNow(){
   let ph = hi, pl = lo;
   const mainLines = cfg.ind === 'boll' ? ['ma20','bollU','bollL'] : ['ma5','ma10','ma20','ma60'];
   for(const k of mainLines) for(let i = beg; i <= endI; i++){ const v = ind[k][i]; if(v != null){ if(v > ph) ph = v; if(v < pl) pl = v; } }
-  if(S.shares){ const ac = avgCost(); if(ac < ph*1.15 && ac > pl*0.85){ ph = Math.max(ph, ac); pl = Math.min(pl, ac); } }
+  if(S.shares){ const ac = avgCost(); if(ac < ph*1.15 && ac > pl*0.85){ ph = Math.max(ph, ac); pl = Math.min(pl, ac); }
+    for(const gv of [S.stop ? ac*(1 - S.stop/100) : 0, S.take ? ac*(1 + S.take/100) : 0])
+      if(gv && gv < ph*1.3 && gv > pl*0.7){ ph = Math.max(ph, gv); pl = Math.min(pl, gv); } }
   const pad = (ph - pl)*0.08 || ph*0.02; ph += pad; pl -= pad;
+  if(_frozen){ ph = _frozen.ph; pl = _frozen.pl; } // 拖线时冻结纵轴刻度，避免线带动图表缩放、手指跟不上
   const Y = v => mT + (ph - v)/(ph - pl)*mH;
+  G.ph = ph; G.pl = pl; G.Y = Y; G.guardY = {};
 
   if(S.t0 <= endI){
     const xs = Math.max(0, X(S.t0) - bw/2);
@@ -769,14 +777,31 @@ function drawNow(){
       ctx.fillStyle = C.gold; ctx.fillRect(CW, y - 7, AX, 14);
       ctx.fillStyle = '#000'; ctx.textAlign = 'left'; ctx.font = '10px sans-serif'; ctx.fillText('成本' + ac.toFixed(2), CW + 2, y);
     }
-    const guardLine = (v, col, lab) => {
+    const guardLine = (type, v, col, lab) => {
       const yy = Math.round(Y(v)) + 0.5;
-      if(yy <= mT || yy >= mT + mH) return;
-      ctx.setLineDash([2, 3]); ctx.strokeStyle = col; ctx.beginPath(); ctx.moveTo(0, yy); ctx.lineTo(CW, yy); ctx.stroke(); ctx.setLineDash([]);
-      ctx.fillStyle = col; ctx.textAlign = 'left'; ctx.font = '10px sans-serif'; ctx.fillText(lab + v.toFixed(2), 4, yy - 7);
+      G.guardY[type] = yy;
+      if(yy <= mT - 14 || yy >= mT + mH + 14) return;
+      const active = guardDrag && guardDrag.type === type;
+      const pctv = (v/ac - 1)*100;
+      ctx.setLineDash(active ? [] : [2, 3]); ctx.strokeStyle = col; ctx.lineWidth = active ? 2.5 : 1.2;
+      ctx.beginPath(); ctx.moveTo(0, yy); ctx.lineTo(CW, yy); ctx.stroke(); ctx.setLineDash([]); ctx.lineWidth = 1;
+      // 右侧拖动手柄
+      ctx.fillStyle = col;
+      const hw = active ? 34 : 28, hh = active ? 20 : 16;
+      ctx.beginPath();
+      if(ctx.roundRect) ctx.roundRect(CW - hw - 2, yy - hh/2, hw, hh, 8); else ctx.rect(CW - hw - 2, yy - hh/2, hw, hh);
+      ctx.fill();
+      ctx.fillStyle = '#fff'; ctx.textAlign = 'center'; ctx.font = 'bold 11px sans-serif';
+      ctx.fillText('↕', CW - hw/2 - 2, yy + 0.5);
+      // 左侧标签：名称 价格 相对成本%
+      const txt = `${lab} ${v.toFixed(2)} (${pctv >= 0 ? '+' : ''}${pctv.toFixed(1)}%)`;
+      ctx.font = (active ? 'bold 12px' : '10px') + ' sans-serif';
+      const tw = ctx.measureText(txt).width;
+      ctx.fillStyle = 'rgba(13,17,23,.82)'; ctx.fillRect(2, yy - (active ? 22 : 17), tw + 8, active ? 17 : 14);
+      ctx.fillStyle = col; ctx.textAlign = 'left'; ctx.fillText(txt, 6, yy - (active ? 13.5 : 10));
     };
-    if(S.stop) guardLine(ac*(1 - S.stop/100), C.down, '止损 ');
-    if(S.take) guardLine(ac*(1 + S.take/100), C.up, '止盈 ');
+    if(S.stop) guardLine('stop', ac*(1 - S.stop/100), C.down, '止损');
+    if(S.take) guardLine('take', ac*(1 + S.take/100), C.up, '止盈');
   }
 
   let vmax = 0; for(let i = beg; i <= endI; i++) vmax = Math.max(vmax, bar(i).v);
@@ -857,13 +882,62 @@ function drawNow(){
   }
 }
 
-const pts = new Map(); let pinch = null, drag = null, lpT = null;
+const pts = new Map(); let pinch = null, drag = null, lpT = null, guardDrag = null;
+function guardHit(clientY){
+  if(!S || !S.shares || S.done || !G || !G.guardY) return null;
+  const top = cvRect ? cvRect.top : cv.getBoundingClientRect().top;
+  const y = clientY - top;
+  let best = null, bd = 15; // ±14px 热区（取最近一条）
+  for(const type of ['stop', 'take']){
+    if(!S[type] || G.guardY[type] == null) continue;
+    const d = Math.abs(y - G.guardY[type]);
+    if(d <= 14 && d < bd){ bd = d; best = type; }
+  }
+  return best;
+}
+function guardPriceAt(clientY){
+  const top = cvRect ? cvRect.top : cv.getBoundingClientRect().top;
+  const y = clientY - top;
+  return G.ph - (y - G.mT)/G.mH*(G.ph - G.pl);
+}
+function applyGuardDrag(clientY){
+  if(!guardDrag || !S.shares) return;
+  const ac = avgCost(), cur = price();
+  let v = guardPriceAt(clientY), clamped = false;
+  if(guardDrag.type === 'stop'){
+    const hi = cur*0.999, lo = Math.max(0.01, ac*0.05);
+    if(v > hi){ v = hi; clamped = true; }
+    if(v < lo){ v = lo; clamped = true; }
+    S.stop = Math.round((1 - v/ac)*10000)/100; // 可为负=止损移到成本上方锁盈
+    if(S.stop === 0) S.stop = 0.01;
+  } else {
+    const lo = cur*1.001, hi = Math.max(ac*3, cur*1.5);
+    if(v < lo){ v = lo; clamped = true; }
+    if(v > hi){ v = hi; clamped = true; }
+    S.take = Math.round((v/ac - 1)*10000)/100;
+    if(S.take === 0) S.take = 0.01;
+  }
+  guardDrag.price = v; guardDrag.clamped = clamped;
+  render();
+}
 function idxAt(clientX){ const left = cvRect ? cvRect.left : cv.getBoundingClientRect().left; return clamp(G.beg + Math.floor((clientX - left)/G.bw), G.beg, G.endI); }
 cv.addEventListener('pointerdown', e => {
   if(!S || !G) return;
   measureCv();
   cv.setPointerCapture(e.pointerId);
   pts.set(e.pointerId, {x:e.clientX, y:e.clientY});
+  if(pts.size === 1){
+    const gt = guardHit(e.clientY);
+    if(gt){
+      clearTimeout(lpT); drag = null; pinch = null; stopPlay();
+      const ac = avgCost();
+      guardDrag = {type:gt, price: gt === 'stop' ? ac*(1 - S.stop/100) : ac*(1 + S.take/100), clamped:false};
+      if(navigator.vibrate) navigator.vibrate(8);
+      cv.style.cursor = 'ns-resize';
+      draw();
+      return;
+    }
+  }
   if(pts.size === 2){
     clearTimeout(lpT); drag = null;
     const [a, b] = [...pts.values()];
@@ -875,7 +949,8 @@ cv.addEventListener('pointerdown', e => {
   if(!drag.cross) lpT = setTimeout(() => { if(drag && !drag.moved){ drag.cross = true; S.cursor = idxAt(drag.x0); if(navigator.vibrate) navigator.vibrate(8); draw(); } }, 300);
 });
 cv.addEventListener('pointermove', e => {
-  if(!pts.has(e.pointerId)) return;
+  if(guardDrag && pts.has(e.pointerId)){ pts.set(e.pointerId, {x:e.clientX, y:e.clientY}); applyGuardDrag(e.clientY); return; }
+  if(!pts.has(e.pointerId)){ if(e.pointerType === 'mouse') cv.style.cursor = guardHit(e.clientY) ? 'ns-resize' : ''; return; }
   pts.set(e.pointerId, {x:e.clientX, y:e.clientY});
   if(pinch && pts.size >= 2){
     const [a, b] = [...pts.values()];
@@ -890,6 +965,15 @@ cv.addEventListener('pointermove', e => {
 });
 const up = e => {
   pts.delete(e.pointerId); clearTimeout(lpT);
+  if(guardDrag && pts.size === 0){
+    const ac = avgCost(), t = guardDrag.type, v = guardDrag.price, wasClamped = guardDrag.clamped;
+    guardDrag = null; cv.style.cursor = '';
+    save(); render();
+    const pctv = (v/ac - 1)*100;
+    toast(`${t === 'stop' ? '止损' : '止盈'}线已移到 ${v.toFixed(2)}（成本${pctv >= 0 ? '+' : ''}${pctv.toFixed(1)}%）` +
+      (wasClamped ? (t === 'stop' ? '，止损须在现价下方' : '，止盈须在现价上方') : ''));
+    return;
+  }
   if(pts.size < 2) pinch = null;
   if(drag && !drag.moved && drag.hadCursor){ S.cursor = null; draw(); }
   if(pts.size === 0) drag = null;

@@ -1,5 +1,5 @@
 // 离线缓存：页面外壳先走网络（保证更新），失败用缓存；行情数据缓存优先（数据不变）
-const SHELL = 'kxt-shell-v6', DATA = 'kxt-data-v1';
+const SHELL = 'kxt-shell-v7', DATA = 'kxt-data-v1';
 const SHELL_FILES = ['./', 'index.html', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png', 'data/list.json'];
 
 self.addEventListener('install', e => {
