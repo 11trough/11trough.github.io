@@ -185,6 +185,9 @@ body.loading .btn,body.loading .primary{pointer-events:none;opacity:.55}
     <div class="sub">随机抽取一段行情，隐藏未来走势，一天一天往后推。你来决定买、卖还是观望，看看能不能跑赢这只股票。</div>
     <div class="row"><div class="lab">训练长度</div>
       <div class="seg" id="lenSeg"><button data-v="60">60天</button><button data-v="120">120天</button><button data-v="250">250天</button></div></div>
+    <div class="row"><div class="lab">初始资金（开局有多少钱）</div>
+      <div class="seg" id="capSeg"><button data-v="5000">5000</button><button data-v="10000">1万</button><button data-v="50000">5万</button><button data-v="100000">10万</button><button data-v="500000">50万</button></div>
+      <input type="number" id="capIn" min="1000" max="10000000" step="1000" inputmode="numeric" placeholder="或自定义金额（元，至少1000）" style="margin-top:8px"></div>
     <div class="row"><div class="lab">行情来源</div>
       <div class="seg" id="srcSeg"><button data-v="real">真实A股·盲盒</button><button data-v="pick">指定股票</button><button data-v="sim">随机模拟</button></div></div>
     <div class="row" id="pickRow" style="display:none"><div class="lab">选择股票（时段仍随机，结束揭晓）</div>
@@ -203,13 +206,13 @@ body.loading .btn,body.loading .primary{pointer-events:none;opacity:.55}
     <button class="ghost" id="importBtn">导入行情 CSV（真实股票，可多选）</button>
     <input type="file" id="fileIn" accept=".csv,.txt,text/csv,text/plain" multiple hidden>
     <details class="rules"><summary>玩法与规则</summary>
-      · 初始资金 10 万元，100 股为一手，佣金万 0.86（免五），卖出另收印花税 0.05%。<br>
+      · 初始资金开局前可选（5000 元到 50 万元，也可自定义），100 股为一手，佣金万 0.86（免五），卖出另收印花税 0.05%。<br>
       · A 股规则：<b>T+1</b>（当天买的明天才能卖）；涨停封板买不进、跌停封板卖不出。<br>
       · <b>明日预测</b>：推进前先猜涨跌，猜对得分，练盘感；不猜不扣分。<br>
       · <b>播放</b>：自动逐日推进（持仓时也会触发止损/止盈），再点一次暂停。<br>
       · 图表：单指拖动看历史，长按出十字光标，双指或 ＋／－ 缩放；副图可切换 MACD / KDJ / RSI，BOLL 叠加主图。<br>
       · 键盘（电脑）：←/→ 推进一天，B 买入，S 卖出，空格播放/暂停。<br>
-      · 真实A股：内置 100 只主流A股 2016 年至今的前复权日线。数据仅供学习娱乐，不构成投资建议。
+      · 真实A股：内置 300 只主流A股 2016 年至今的前复权日线。数据仅供学习娱乐，不构成投资建议。
     </details>
   </div>
 </div>
@@ -262,7 +265,8 @@ function vol(v){ if(v >= 1e8) return (v/1e8).toFixed(2)+'亿'; if(v >= 1e4) retu
 const fx = v => v == null ? '-' : v.toFixed(2);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
-let cfg = Object.assign({len:120, src:'real', exec:'open', ind:'macd', stop:0, take:0, pick:''}, LS.get('kxt_cfg3', {}));
+let cfg = Object.assign({len:120, src:'real', exec:'open', ind:'macd', stop:0, take:0, pick:'', capital:INIT}, LS.get('kxt_cfg3', {}));
+if(!(cfg.capital >= 1000 && cfg.capital <= 10000000)) cfg.capital = INIT;
 let S = null, ind = null, playing = null;
 
 function genSynthetic(n){
@@ -399,8 +403,9 @@ async function newGame(){
   }
   if(!bars) bars = genSynthetic(HIST + L);
   const view = S ? S.view : 70;
-  S = {bars, name, real, t0:HIST, end:bars.length-1, cur:HIST, cash:INIT, shares:0, costTotal:0, boughtToday:0,
-       marks:[], trades:[], eq:[INIT], view, off:0, cursor:null, done:false, saved:false,
+  const cap = cfg.capital;
+  S = {bars, name, real, t0:HIST, end:bars.length-1, cur:HIST, cash:cap, init:cap, shares:0, costTotal:0, boughtToday:0,
+       marks:[], trades:[], eq:[cap], view, off:0, cursor:null, done:false, saved:false,
        exec:cfg.exec, stop:cfg.stop, take:cfg.take, pending:null, pred:null, predRight:0, predTotal:0, predStreak:0};
   ind = calcInd(bars);
   save(); render();
@@ -417,7 +422,7 @@ document.addEventListener('visibilitychange', () => { if(document.hidden && _sav
 function load(){
   const g = LS.get('kxt_game', null);
   if(g && g.bars && g.bars.length){
-    S = Object.assign({exec:'close', stop:0, take:0, pending:null, pred:null, predRight:0, predTotal:0, predStreak:0}, g);
+    S = Object.assign({exec:'close', stop:0, take:0, pending:null, pred:null, predRight:0, predTotal:0, predStreak:0, init:INIT}, g);
     S.cursor = null; ind = calcInd(S.bars); return true;
   }
   return false;
@@ -576,7 +581,7 @@ function finish(){
   S.eq[S.cur - S.t0] = S.cash;
   if(!S.saved){
     const h = LS.get('kxt_hist', []);
-    h.push({ret:S.cash/INIT - 1, bh:bar(S.end).c/bar(S.t0).c - 1, len:S.end - S.t0 + 1, t:Date.now(),
+    h.push({ret:S.cash/(S.init||INIT) - 1, bh:bar(S.end).c/bar(S.t0).c - 1, len:S.end - S.t0 + 1, t:Date.now(),
             name:S.real ? S.name : '模拟行情', pred:S.predTotal ? S.predRight/S.predTotal : null});
     LS.set('kxt_hist', h.slice(-500)); S.saved = true;
   }
@@ -609,7 +614,7 @@ function render(){
   if(render._t !== titleHtml){ render._t = titleHtml; $('#title').innerHTML = titleHtml; }
   $('#progress').textContent = `第 ${day}/${total} 天`;
   $('#progBar').style.transform = `scaleX(${day/total})`;
-  const eq = equity(), ret = eq/INIT - 1, bh = price()/bar(S.t0).c - 1;
+  const eq = equity(), ret = eq/(S.init||INIT) - 1, bh = price()/bar(S.t0).c - 1;
   setText('#sEq', money(eq));
   setText('#sRet', pct(ret), cls(ret));
   setText('#sBh', pct(bh), cls(bh));
@@ -1035,6 +1040,8 @@ function saveCfg(){ LS.set('kxt_cfg3', cfg); }
 async function openMenu(){
   stopPlay();
   syncSeg('#lenSeg', cfg.len);
+  syncSeg('#capSeg', cfg.capital);
+  $('#capIn').value = [5000,10000,50000,100000,500000].includes(cfg.capital) ? '' : cfg.capital;
   syncSeg('#srcSeg', cfg.src);
   syncSeg('#execSeg', cfg.exec);
   $('#pickRow').style.display = cfg.src === 'pick' ? 'block' : 'none';
@@ -1070,6 +1077,8 @@ async function fillPick(){
 function closeMenu(){ $('#menuMask').classList.remove('show'); }
 $('#menuBtn').onclick = openMenu;
 $('#lenSeg').onclick = e => { const v = e.target.closest('button'); if(!v) return; cfg.len = +v.dataset.v; saveCfg(); syncSeg('#lenSeg', cfg.len); };
+$('#capSeg').onclick = e => { const v = e.target.closest('button'); if(!v) return; cfg.capital = +v.dataset.v; $('#capIn').value = ''; saveCfg(); syncSeg('#capSeg', cfg.capital); toast('初始资金 ' + money(cfg.capital) + ' 元，下一局生效'); };
+$('#capIn').onchange = e => { const v = Math.round(parseFloat(e.target.value)); if(!v) return; if(v < 1000 || v > 10000000){ toast('自定义初始资金需在 1000 元到 1000 万元之间'); e.target.value = ''; return; } cfg.capital = v; saveCfg(); syncSeg('#capSeg', cfg.capital); toast('初始资金 ' + money(v) + ' 元，下一局生效'); };
 $('#srcSeg').onclick = e => { const v = e.target.closest('button'); if(!v) return; cfg.src = v.dataset.v; saveCfg(); syncSeg('#srcSeg', cfg.src); $('#pickRow').style.display = cfg.src === 'pick' ? 'block' : 'none'; if(cfg.src === 'pick') fillPick(); };
 $('#execSeg').onclick = e => { const v = e.target.closest('button'); if(!v) return; cfg.exec = v.dataset.v; saveCfg(); syncSeg('#execSeg', cfg.exec); };
 $('#pickSel').onchange = e => { cfg.pick = e.target.value; saveCfg(); };
@@ -1142,7 +1151,7 @@ $('#menuMask').addEventListener('click', e => { if(e.target.id === 'menuMask' &&
 $('#indSeg').onclick = e => { const v = e.target.closest('button'); if(!v) return; cfg.ind = v.dataset.v; saveCfg(); syncSeg('#indSeg', cfg.ind); draw(); };
 
 function stats(){
-  const ret = S.cash/INIT - 1, bh = bar(S.end).c/bar(S.t0).c - 1, ex = ret - bh;
+  const ret = S.cash/(S.init||INIT) - 1, bh = bar(S.end).c/bar(S.t0).c - 1, ex = ret - bh;
   let peak = -Infinity, dd = 0;
   for(const v of S.eq){ if(v == null) continue; peak = Math.max(peak, v); dd = Math.max(dd, 1 - v/peak); }
   const sells = S.trades.filter(t => t.t === 'S'), wins = sells.filter(t => t.pnl > 0);
@@ -1191,8 +1200,8 @@ function drawEq(){
   const x = c.getContext('2d'); x.setTransform(dpr, 0, 0, dpr, 0, 0);
   const n = S.end - S.t0 + 1, base = bar(S.t0).c;
   const a = [], b = [];
-  let lastE = INIT;
-  for(let i = 0; i < n; i++){ if(S.eq[i] != null) lastE = S.eq[i]; a.push(lastE/INIT); b.push(bar(S.t0 + i).c/base); }
+  let lastE = S.init || INIT;
+  for(let i = 0; i < n; i++){ if(S.eq[i] != null) lastE = S.eq[i]; a.push(lastE/(S.init || INIT)); b.push(bar(S.t0 + i).c/base); }
   const all = a.concat(b), mx = Math.max(...all), mn = Math.min(...all), pd = (mx - mn)*0.1 || 0.05;
   const Y = v => 8 + (mx + pd - v)/(mx - mn + 2*pd)*(H - 16), X = i => 6 + i/(n - 1 || 1)*(W - 12);
   x.strokeStyle = '#2a313c'; x.setLineDash([3, 3]); x.beginPath(); x.moveTo(0, Y(1)); x.lineTo(W, Y(1)); x.stroke(); x.setLineDash([]);
@@ -1206,6 +1215,7 @@ function exportReport(){
     `# K线训练复盘报告`, '',
     `- 标的：${S.real ? S.name : '模拟行情'}${S.real && bar(S.t0).d ? `（${bar(S.t0).d} ~ ${bar(S.end).d}）` : ''}`,
     `- 训练长度：${S.end - S.t0 + 1} 个交易日，成交方式：${S.exec === 'open' ? '次日开盘' : '当日收盘'}`,
+    `- 初始资金：${money(S.init || INIT)} 元`,
     `- 我的收益：${pct(st.ret)}（最终资产 ${money(S.cash)} 元）`,
     `- 同期股价：${pct(st.bh)}，超额收益：${pct(st.ex)}`,
     `- 最大回撤：${(st.dd*100).toFixed(2)}%，交易 ${S.trades.length} 次，卖出胜率 ${st.sells.length ? (st.wins.length/st.sells.length*100).toFixed(0) + '%' : '-'}`,
